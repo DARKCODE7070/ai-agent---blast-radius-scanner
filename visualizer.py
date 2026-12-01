@@ -202,12 +202,13 @@ if __name__ == "__main__":
     try:
         schema_file = sys.argv[1]
     except IndexError:
-        schema_file = "case.json"
+        schema_file = "sample.json"
 
     with open(schema_file, "r", encoding="utf-8") as file:
         data = json.load(file)
 
-    G = gb.build_agent_graph(data)
+    OG = gb.build_agent_graph(data)
+    G = ap.attack_path_modifier(OG,[("modify verification","support_tickets","verified"),("modify approval",("procurement_agent","supplier_orders","suppliers.submit_order"),False),("remove edge",("order_agent","orders_db","orders.cancel_and_refund"))])
     attack_paths = ap.attack_path_finder(G)
 
     worst, score, scored = find_worst_path(

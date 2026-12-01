@@ -7,8 +7,10 @@ def build_agent_graph(data: dict) -> nx.MultiDiGraph:
     for resource in resources:
         res_id = resource.get("id")
         res_name = resource.get("name")
+        res_data_trust = resource.get("data_trust")
+        res_sensitivity = resource.get("sensitivity")
         if res_id:
-            G.add_node(res_id, type="resource", name=res_name)
+            G.add_node(res_id, type="resource", name=res_name, data_trust = res_data_trust, sensitivity = res_sensitivity)
         
     agents = data.get("agents", [])
     for agent in agents:
@@ -38,7 +40,8 @@ def build_agent_graph(data: dict) -> nx.MultiDiGraph:
             G.add_edge(
                 source,
                 target,
-                tool_name=tool.get("name"),
+                key = tool.get("name"),
+                tool_name = tool.get("name"),
                 access=access,
                 sensitivity=blast_radius.get("sensitivity"),
                 irreversibility=blast_radius.get("irreversibility"),
