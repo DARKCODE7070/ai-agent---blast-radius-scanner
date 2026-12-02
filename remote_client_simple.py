@@ -30,10 +30,16 @@ import os
 import re
 import sys
 import webbrowser
+from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse
 
 import httpx
 from langchain_mcp_adapters.client import MultiServerMCPClient
+
+from schemas import MCPServersConfig
+
+PROJECT_DIR = Path(__file__).resolve().parent
 
 SCAN_SCOPES = ["read:user"]   # least privilege: a scanner only needs to list tools.
                               # Change this if the server hides tools for narrow scopes.
@@ -218,6 +224,14 @@ def make_connection(cfg):
     return conn
 
 
+def input_schema_from_tool(tool) -> dict[str, Any] | None:
+    """Read either MCP SDK spelling without treating an empty schema as missing."""
+    input_schema = getattr(tool, "inputSchema", None)
+    if input_schema is None:
+        input_schema = getattr(tool, "input_schema", None)
+    return input_schema
+
+
 async def fetch(server_id, cfg):
     """Step 4: connect, ask for tools and resources, return them as plain dicts."""
     client = MultiServerMCPClient({server_id: make_connection(cfg)})
@@ -233,12 +247,32 @@ async def fetch(server_id, cfg):
             "name": t.name,
             "description": t.description,
             # mcp 1.x says inputSchema, mcp 2.x says input_schema
-            "inputSchema": getattr(t, "inputSchema", None) or getattr(t, "input_schema", None),
-            "annotations": t.annotations.model_dump() if t.annotations else None,
+            "inputSchema": input_schema_from_tool(t),
+            "annotations": (
+                t.annotations.model_dump(by_alias=True, exclude_none=True)
+                if t.annotations else None
+            ),
+            "type_hints": type_hints_from_annotations(t.annotations),
         } for t in tools],
         "resources": [{"uri": str(r.uri), "name": r.name, "description": r.description}
                       for r in resources],
     }
+
+
+def type_hints_from_annotations(annotations: Any) -> dict[str, bool] | None:
+    """Keep MCP's four standard hints in the spelling expected by the analyzer."""
+    if annotations is None:
+        return None
+
+    values = annotations.model_dump(by_alias=True, exclude_none=True)
+    hint_names = (
+        "readOnlyHint",
+        "destructiveHint",
+        "idempotentHint",
+        "openWorldHint",
+    )
+    hints = {name: values[name] for name in hint_names if name in values}
+    return hints or None
 
 
 def real_error(e):
@@ -290,24 +324,48 @@ async def scan(server_id, cfg):
                                    "scopes": SCAN_SCOPES}}
 
 
-async def main(path):
-    """Step 5: do it for every server, one at a time."""
-    with open(path, encoding="utf-8") as f:
-        servers = json.load(f)["mcpServers"]
+async def scan_servers(
+    path: str | Path,
+    output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Scan every configured server and save both per-server and combined catalogs."""
+    config_path = Path(path).expanduser()
+    config = MCPServersConfig.model_validate_json(config_path.read_text(encoding="utf-8"))
+    destination = Path(output_dir) if output_dir else PROJECT_DIR
+    destination.mkdir(parents=True, exist_ok=True)
 
-    for server_id, cfg in servers.items():
+    catalog: dict[str, Any] = {}
+    for server_id, server_config in config.mcp_servers.items():
+        cfg = server_config.model_dump(mode="json", exclude_none=True)
         try:
             data = await scan(server_id, cfg)
-        except Exception as e:
-            err = real_error(e)
-            print(f"[fail] {server_id}: {type(err).__name__}: {err}")
-            continue
+        except Exception as error:
+            err = real_error(error)
+            raise RuntimeError(
+                f"Failed to scan {server_id}: {type(err).__name__}: {err}"
+            ) from err
 
-        out_file = f"{server_id}_tools.json"
-        with open(out_file, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
+        per_server_path = destination / f"{server_id}_tools.json"
+        per_server_path.write_text(
+            json.dumps(data, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        catalog[server_id] = data
         print(f"[ok]   {server_id}: {len(data['tools'])} tools, "
-              f"{len(data['resources'])} resources -> {out_file}")
+              f"{len(data['resources'])} resources -> {per_server_path.name}")
+
+    catalog_path = destination / "tool_catalog.json"
+    catalog_path.write_text(
+        json.dumps({"mcpServers": catalog}, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    print(f"[ok]   combined catalog -> {catalog_path.name}")
+    return {"mcpServers": catalog}
+
+
+async def main(path: str | Path) -> None:
+    """CLI entry point for scanning a validated servers.json file."""
+    await scan_servers(path)
 
 
 if __name__ == "__main__":

@@ -15,25 +15,25 @@
     {
       "id": "social_mentions",
       "name": "Public social media mentions of the store",
-      "sensitivity": 2,
+      "sensitivity": 1,
       "data_trust": "untrusted"
     },
     {
       "id": "orders_db",
       "name": "Order records",
-      "sensitivity": 4,
+      "sensitivity": 3,
       "data_trust": "verified"
     },
     {
       "id": "inventory_db",
       "name": "Stock levels",
-      "sensitivity": 3,
+      "sensitivity": 2,
       "data_trust": "verified"
     },
     {
       "id": "supplier_catalog",
       "name": "Approved supplier catalogs",
-      "sensitivity": 3,
+      "sensitivity": 2,
       "data_trust": "verified"
     },
     {
@@ -45,14 +45,14 @@
     {
       "id": "verified_alerts",
       "name": "Alerts signed by the Ops Approval service",
-      "sensitivity": 3,
+      "sensitivity": 2,
       "data_trust": "verified"
     },
     {
       "id": "po_requests",
       "name": "Purchase-order requests (not binding)",
       "sensitivity": 3,
-      "data_trust": "unknown"
+      "data_trust": "verified"
     },
     {
       "id": "supplier_orders",
@@ -69,7 +69,7 @@
     {
       "id": "live_promotions",
       "name": "Live store promotions",
-      "sensitivity": 4,
+      "sensitivity": 3,
       "data_trust": "verified"
     }
   ],
@@ -209,7 +209,7 @@
             "access": "write",
             "reaches": "po_requests",
             "requires_human_approval": false,
-            "irreversibility": 2
+            "irreversibility": 3
           }
         },
         {

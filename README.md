@@ -1,60 +1,71 @@
 # MCP Tool Blast-Radius Analyzer
 
-This project has two steps: fetch tools from a remote MCP server, then analyze a
-scenario describing how agents use those tools. The analysis estimates risk and
-prints a validated JSON report.
+The backend workflow has two stages. There is no UI yet; until one is added, use
+JSON files for the server configuration and form submission.
 
-## 1. Set up
+## Setup
 
-Install [uv](https://docs.astral.sh/uv/) and Python 3.12 or newer. From the
-project directory, install the dependencies:
+Install Python 3.12+ and `uv`, then run:
 
 ```powershell
 uv sync
 ```
 
-Add a Google Gemini API key to the project’s `.env` file or your environment as
-`GOOGLE_API_KEY` (or `GEMINI_API_KEY`). Optionally set `GOOGLE_MODEL` to choose
-the Gemini model.
+Set `GOOGLE_API_KEY` or `GEMINI_API_KEY` in the environment or project `.env`.
+Optionally set `GOOGLE_MODEL`.
 
-## 2. Fetch remote server tools (optional)
+## 1. Register servers and fetch tools
 
-Edit `servers.json` to list remote MCP servers, each with a `transport` and
-`url`. Then run:
+Create a server config JSON, for example:
 
-```powershell
-uv run remote_client_simple.py servers.json
+```json
+{
+  "mcpServers": {
+    "calendly": {
+      "transport": "http",
+      "url": "https://mcp.calendly.com"
+    }
+  }
+}
 ```
 
-For each server, the script discovers tools and resources and writes them to
-`<server-name>_tools.json` (for example, `calendly_tools.json`). If a server
-requires OAuth, it may open a browser for sign-in. This step only fetches the
-server catalog; it does not create the analyzer’s scenario input.
-
-## 3. Prepare the analysis input
-
-Create a JSON file such as `selected_tools.json`. It must be one JSON object
-with a `scenario` containing:
-
-- `id`, and optionally `title` and `description`
-- `resources`: each has an `id` and `name`
-- `agents`: each has a `name`, `description`, and `tools`
-- Each tool has a `name`, `description`, and `reaches` resource ID. Include
-  `inputSchema` when available; `scopes`, server `type_hints`, and
-  `requires_human_approval` are also useful.
-
-Use the fetched catalog to copy tool names, descriptions, schemas, and hints.
-Describe your agents, resources, permissions, and which resource each tool
-reaches. Every `reaches` value should match a resource `id`.
-
-## 4. Run the analysis and save the report
+Run:
 
 ```powershell
-uv run analyze_selected_tools.py selected_tools.json > assessment.json
+uv run workflow.py discover server-request.json
 ```
 
-The script sends the scenario to Gemini and validates the response. The
-resulting `assessment.json` contains the scenario risk tier, resource
-sensitivity and trust labels, and each tool’s access, approval requirement,
-and irreversibility rating. If parsing, validation, or the API call fails,
-check the error in the terminal; no valid report is produced.
+Pydantic validates the config before it is merged into `servers.json`. New server
+names are added; an existing name is updated. The MCP client scans the saved
+configuration and writes `<server-name>_tools.json` plus `tool_catalog.json`.
+The combined catalog includes each tool's description, input schema, and type
+hints for the future tool-picker UI. OAuth login may open a browser if required.
+
+## 2. Submit the scenario form
+
+Until the UI exists, create a JSON form with `scenario`, `resources`, and
+`agents`. Each selected tool must include its `name`, `server_id`, and
+`reaches`; add `scopes` and `requires_human_approval` as needed. `server_id`
+identifies which catalog to use when servers have tools with the same name.
+The backend fills the selected tool's description, `inputSchema`, and
+`type_hints` from `tool_catalog.json`.
+
+The form's `scenario` contains `id`, `resources` (`id` and `name`), and
+`agents` (`name`, `description`, and `tools`). Tool selections use the tool's
+catalog `name` and server key as `server_id`.
+
+Submit the form:
+
+```powershell
+uv run workflow.py submit form.json
+```
+
+This saves the analyzer input to `intermediate.json`, runs `agent.py` with
+`system_prompt.txt`, validates the result, and writes `output_from_llm.json`.
+For an already prepared `intermediate.json`, run `uv run agent.py` directly.
+
+To run discovery and analysis consecutively after preparing the form:
+
+```powershell
+uv run workflow.py run server-request.json form.json
+```
