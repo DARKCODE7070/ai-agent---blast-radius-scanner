@@ -1,0 +1,54 @@
+{
+  "_notice": "DEMO DATA for UI development only. These fix sequences were written by hand to exercise the Auto-fixer screen. They are NOT the output of the auto-fixer algorithm, which has not been added to the project yet. The UI labels them as demo data; scores shown for the resulting graph are computed by the real attack_path_modifier and scorer.",
+  "plans": {
+    "sample_store_spread": {
+      "steps": [
+        {"type": "approve_edge", "category": "approve_write",
+         "edge": ["order_agent", "orders_db", "orders.cancel_and_refund"],
+         "resource": null,
+         "reason": "Sample step: gate refunds behind a human."},
+        {"type": "verify_resource", "category": "verify_resource",
+         "edge": null, "resource": "ops_alerts",
+         "reason": "Sample step: only accept signed alerts in the shared channel."},
+        {"type": "approve_edge", "category": "approve_write",
+         "edge": ["support_agent", "ticket_replies", "support.handle_ticket"],
+         "resource": null,
+         "reason": "Sample step: review ticket replies before they are posted."}
+      ],
+      "alternatives": [
+        {"type": "remove_edge", "category": "remove_edge",
+         "edge": ["order_agent", "orders_db", "orders.cancel_and_refund"], "resource": null,
+         "reason": "Sample alternative: take the refund tool away entirely."},
+        {"type": "approve_edge", "category": "approve_read",
+         "edge": ["ops_alerts", "order_agent", "ops.read_alerts"], "resource": null,
+         "reason": "Sample alternative: approve each alert before the order agent acts."},
+        {"type": "verify_resource", "category": "verify_resource",
+         "edge": null, "resource": "customer_messages",
+         "reason": "Sample alternative: verify inbound customer messages."}
+      ]
+    },
+    "04_nimbuscart_fixed": {
+      "steps": [
+        {"type": "verify_resource", "category": "verify_resource",
+         "edge": null, "resource": "social_mentions",
+         "reason": "Sample step: treat only vetted social mentions as input."},
+        {"type": "approve_edge", "category": "approve_write",
+         "edge": ["inventory_agent", "po_requests", "suppliers.request_purchase_order"],
+         "resource": null,
+         "reason": "Sample step: review purchase-order requests."},
+        {"type": "approve_edge", "category": "approve_write",
+         "edge": ["support_agent", "ops_alert_drafts", "ops.create_alert_draft"],
+         "resource": null,
+         "reason": "Sample step: review alert drafts from support."}
+      ],
+      "alternatives": [
+        {"type": "approve_edge", "category": "approve_read",
+         "edge": ["social_mentions", "marketing_agent", "marketing.read_social_mentions"], "resource": null,
+         "reason": "Sample alternative: approve social mentions before marketing reads them."},
+        {"type": "remove_edge", "category": "remove_edge",
+         "edge": ["marketing_agent", "live_promotions", "marketing.publish_approved_promotion"], "resource": null,
+         "reason": "Sample alternative: remove the publish permission."}
+      ]
+    }
+  }
+}
