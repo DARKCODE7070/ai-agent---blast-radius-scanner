@@ -80,6 +80,7 @@ class ToolSelection(Strict):
     scopes: Optional[Union[str, list[str]]] = None
     reaches: str
     requires_human_approval: bool = False
+    protected: bool = False
     server_id: str | None = Field(default=None, exclude=True)
 
 
@@ -132,6 +133,7 @@ class BlastRadius(Strict):
     reaches: str
     requires_human_approval: bool
     irreversibility: int = Field(ge=1, le=5)
+    protected: bool = False
 
     @model_validator(mode="after")
     def reads_are_reversible(self):

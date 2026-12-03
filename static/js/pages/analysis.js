@@ -22,12 +22,12 @@ async function sourceHeader(view, ctx, { eyebrow, title, lede, wide = true }) {
           <div class="eyebrow">${eyebrow}</div>
           <h1>${title}</h1>
           <p>${lede}</p>
+          <span class="tiny faint page-source-meta" id="source-meta"></span>
         </div>
-        <div style="display:grid;gap:6px;justify-items:end">
+        <div class="page-source-tools">
           <div class="seg" role="tablist" aria-label="System to analyze">
             ${sources.map(s => html`<button class="${s.id === current ? "on" : ""}" data-source="${s.id}" ${raw(s.available ? "" : "disabled")} aria-pressed="${s.id === current}" aria-label="${s.label}" title="${s.hint}${s.problem ? " — " + s.problem : ""}">${s.label}</button>`)}
           </div>
-          <span class="tiny faint" id="source-meta"></span>
         </div>
       </header>
       <div id="content"></div>
@@ -318,10 +318,9 @@ export async function whatIfPage(view, ctx) {
         <div class="card" id="delta"></div>
         <div class="section-gap"></div>
         <div id="panes"></div>
-        <div class="section-gap"></div>
-        <div class="card" id="table"></div>
       </div>
     </div>`.__raw;
+  content.insertAdjacentHTML("beforeend", `<div class="section-gap"></div><div class="card" id="table"></div>`);
 
   const worstEdges = new Set(data.paths[0]?.edges || []);
   const fillTargets = () => {
@@ -331,7 +330,12 @@ export async function whatIfPage(view, ctx) {
     if (meta.needs === "edge") {
       const used = new Set(actions.filter(a => a.type === kind).map(a => a.edge.join("|")));
       const removed = new Set(actions.filter(a => a.type === "remove_edge").map(a => a.edge.join("|")));
-      const candidates = edges.filter(e => !used.has(e.id) && !removed.has(e.id) && !(kind === "approve_edge" && e.requires_human_approval));
+      const candidates = edges.filter(e =>
+        !used.has(e.id)
+        && !removed.has(e.id)
+        && !(kind === "approve_edge" && e.requires_human_approval)
+        && !(kind === "remove_edge" && e.protected)
+      );
       candidates.sort((a, b) => (worstEdges.has(b.id) - worstEdges.has(a.id)));
       sel.innerHTML = candidates.map(e => html`<option value="${e.id}">${worstEdges.has(e.id) ? "● " : ""}${e.tool} · ${e.source} → ${e.target}</option>`.__raw).join("");
     } else {
@@ -401,7 +405,7 @@ export async function whatIfPage(view, ctx) {
 export async function autoFixPage(view, ctx) {
   const { content, source } = await sourceHeader(view, ctx, {
     eyebrow: "Analyze", title: "Auto-fixer",
-    lede: "Give it a budget and it proposes the cheapest set of fixes that lowers your worst-case risk the most. Costs are defined by the backend.",
+    lede: "Give it a budget and it selects high-gain fixes to reduce the system's combined attack-path risk. Costs are defined by the backend.",
   });
   const data = await loadAnalysis(content, source);
   if (!data) return;
@@ -425,6 +429,7 @@ export async function autoFixPage(view, ctx) {
           </div>
           <button class="btn primary" id="run" style="width:100%;margin-top:18px">${raw(icon("wand"))} Find fixes</button>
         </div>
+        <div id="alternatives"></div>
       </aside>
       <div id="result"></div>
     </div>`.__raw;
@@ -443,15 +448,18 @@ export async function autoFixPage(view, ctx) {
 
   const drawIdle = () => {
     dispose?.(); dispose = null;
+    $("#alternatives", content).innerHTML = "";
     $("#result", content).innerHTML = (st.available || demo)
       ? emptyState("Set a budget and find fixes", "The plan, its cost and a before/after graph appear here.", "wand").__raw
       : emptyState("Waiting for the algorithm", "Turn on demo data above to preview how results will look.", "wand").__raw;
   };
 
-  const ribbon = r => (r.demo ? `<span class="demo-ribbon">DEMO DATA</span>` : `<span class="badge green">${raw(icon("check")).__raw}from auto_fixer.py</span>`);
+  const ribbon = r => (r.demo ? `<span class="demo-ribbon">DEMO DATA</span>` : `<span class="badge green">${raw(icon("check")).__raw}${r.provider === "engine" ? "from attack_path.py" : "from auto_fixer.py"}</span>`);
 
   const run = async () => {
     const box = $("#result", content);
+    const alternativesBox = $("#alternatives", content);
+    alternativesBox.innerHTML = "";
     box.innerHTML = `<div class="card small muted" style="display:flex;gap:10px;align-items:center"><span class="spinner"></span>Searching for fixes…</div>`;
     try {
       const r = await api.autofix(source, budget, demo);
@@ -460,6 +468,12 @@ export async function autoFixPage(view, ctx) {
       const groups = {};
       for (const a of res.alternatives || []) (groups[a.category] ||= []).push(a);
       const target = s => (s.edge ? `${s.edge[2]} · ${s.edge[0]} → ${s.edge[1]}` : s.resource);
+      alternativesBox.innerHTML = Object.keys(groups).length ? html`<div class="card autofix-alternatives">
+        <div class="card-head"><h2>Alternatives considered</h2>${raw(ribbon(r))}</div>
+        <div class="autofix-alternative-list">
+          ${Object.entries(groups).map(([cat, list]) => html`<div class="alt-group"><div class="small" style="font-weight:600;margin-bottom:6px">${st.labels[cat] || cat} <span class="faint">· cost ${st.costs[cat]}</span></div>
+            ${list.map(a => html`<div class="change" style="grid-template-columns:auto 1fr"><span style="color:${ACTION_META[a.type]?.color}">${raw(icon(ACTION_META[a.type]?.icon || "info"))}</span><div class="t"><div>${a.reason || ACTION_META[a.type]?.label}</div><div>${target(a)}</div></div></div>`)}</div>`)}</div>
+      </div>`.__raw : "";
       box.innerHTML = html`
         <div class="grid cols-3">
           <div class="tile"><div class="label">Budget used</div><div class="value">${res.total_cost ?? "—"}<small> / ${r.budget}</small></div></div>
@@ -476,12 +490,9 @@ export async function autoFixPage(view, ctx) {
               <div style="text-align:right"><div class="small"><b>${s.cost}</b> <span class="faint">cost</span></div>${s.worst_after != null ? html`<div class="tiny faint">worst after: ${fmtScore(s.worst_after)}</div>` : ""}</div>
             </div>`)}</div>` : html`<p class="muted small">No fix fits in a budget of ${r.budget}. Try raising it.</p>`}
         </div>
-        ${Object.keys(groups).length ? html`<div class="card"><div class="card-head"><h2>Alternatives considered</h2>${raw(ribbon(r))}</div>
-          ${Object.entries(groups).map(([cat, list]) => html`<div class="alt-group"><div class="small" style="font-weight:600;margin-bottom:6px">${st.labels[cat] || cat} <span class="faint">· cost ${st.costs[cat]}</span></div>
-            ${list.map(a => html`<div class="change" style="grid-template-columns:auto 1fr"><span style="color:${ACTION_META[a.type]?.color}">${raw(icon(ACTION_META[a.type]?.icon || "info"))}</span><div class="t"><div>${a.reason || ACTION_META[a.type]?.label}</div><div>${target(a)}</div></div></div>`)}</div>`)}</div>` : ""}
         <div class="section-gap"></div>
         <div id="ba"></div>
-        ${r.demo ? html`<p class="tiny faint" style="margin-top:12px">Source of the plan: demo_data/auto_fixer_demo.json (sample data). Graphs and scores: attack_path_modifier + attack_path_scorer.</p>` : ""}`.__raw;
+        ${r.demo ? html`<p class="tiny faint" style="margin-top:12px">Source of the plan: demo_data/auto_fixer_demo.json (sample data). Graphs and scores: attack_path.py engine.</p>` : ""}`.__raw;
       dispose?.();
       const actions = (res.steps || []).map(s => ({ type: s.type, edge: s.edge, resource: s.resource }));
       dispose = comparePanes($("#ba", box), cmp, actions);

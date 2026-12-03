@@ -34,8 +34,22 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
                 "risk_tier": "low",
                 "description": "A test scenario.",
             },
-            "resources": [],
-            "agents": [],
+            "resources": [{"id": "calendar_data", "name": "Calendar data", "sensitivity": 2, "data_trust": "verified"}],
+            "agents": [{
+                "name": "assistant",
+                "description": "Reads calendar data.",
+                "tools": [{
+                    "name": "calendar.list_events",
+                    "description": "List calendar events.",
+                    "inputSchema": {"type": "object"},
+                    "blast_radius": {
+                        "access": "read",
+                        "reaches": "calendar_data",
+                        "requires_human_approval": False,
+                        "irreversibility": 1,
+                    },
+                }],
+            }],
         })
 
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -46,8 +60,18 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
                 json.dumps({
                     "scenario": {
                         "id": "test_scenario",
-                        "resources": [],
-                        "agents": [],
+                        "resources": [{"id": "calendar_data", "name": "Calendar data"}],
+                        "agents": [{
+                            "name": "assistant",
+                            "description": "Reads calendar data.",
+                            "tools": [{
+                                "name": "calendar.list_events",
+                                "description": "List calendar events.",
+                                "inputSchema": {"type": "object"},
+                                "reaches": "calendar_data",
+                                "protected": True,
+                            }],
+                        }],
                     }
                 }),
                 encoding="utf-8",
@@ -61,6 +85,7 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
                 returned = await analyze(input_path, output_path)
 
             saved = json.loads(output_path.read_text(encoding="utf-8"))
+            self.assertTrue(returned.agents[0].tools[0].blast_radius.protected)
             self.assertEqual(returned, result)
             self.assertEqual(saved, json.loads(result.model_dump_json(exclude_none=True)))
 

@@ -23,32 +23,6 @@ def _edge_kind(attrs):
     return "other" if trust in (None, "null") else trust
 
 
-def find_worst_path(G, attack_paths, score_fn, only_untrusted_entry=False):
-    """
-    attack_paths is a dict of groups (or list of groups); each group has paths.
-    Flatten, score every path, and return (best_path, best_score, all_scored).
-
-    Set only_untrusted_entry=True to keep only paths that START at an
-    untrusted read.
-    """
-    all_paths = []
-    for item in attack_paths.values():
-        if isinstance(item, dict) and "paths" in item:
-            all_paths.extend(item["paths"])
-        elif isinstance(item, list):
-            all_paths.extend(item)
-
-    flat = all_paths
-    if only_untrusted_entry:
-        flat = [p for p in flat
-                if G.edges[p[0]].get("data_trust") == "untrusted"]
-    scored = sorted(((score_fn(G, p), p) for p in flat),
-                    key=lambda t: t[0], reverse=True)
-    if not scored:
-        return None, 0, []
-    return scored[0][1], scored[0][0], scored
-
-
 COL_GAP = 3.6   # horizontal distance between layers
 
 
@@ -208,12 +182,22 @@ if __name__ == "__main__":
         data = json.load(file)
 
     OG = gb.build_agent_graph(data)
-    G = ap.attack_path_modifier(OG,[("modify verification","support_tickets","verified"),("modify approval",("procurement_agent","supplier_orders","suppliers.submit_order"),False),("remove edge",("order_agent","orders_db","orders.cancel_and_refund"))])
-    attack_paths = ap.attack_path_finder(G)
-
-    worst, score, scored = find_worst_path(
-        G, attack_paths, ap.attack_path_scorer
-    )
+    changes = [
+        {"kind": "modify verification", "res_id": "support_tickets", "value": "verified"},
+        {
+            "kind": "modify approval",
+            "edge": ("procurement_agent", "supplier_orders", "suppliers.submit_order"),
+            "value": False,
+        },
+        {
+            "kind": "delete edge",
+            "edge": ("order_agent", "orders_db", "orders.cancel_and_refund"),
+        },
+    ]
+    G = ap.apply_changes(OG, changes)
+    scored = ap.analyse(G)["attack_paths"]
+    worst = scored[0] if scored else None
+    score = worst.score if worst is not None else 0
 
     schema_name = os.path.splitext(os.path.basename(schema_file))[0]
     save_path = os.path.join("outputs", f"{schema_name}.png")
@@ -223,11 +207,11 @@ if __name__ == "__main__":
         visualize_graph(G, title="No attack paths found", save_to=save_path)
     else:
         print(f"\nWorst path (score {score:.2f}):")
-        for u, v, k in worst:
+        for u, v, k in worst.attack_path:
             print(f"  {u} -> {v}   via {G.edges[u, v, k]['tool_name']}")
-        ties = [p for s, p in scored if abs(s - score) < 1e-9 and p != worst]
+        ties = [p for p in scored[1:] if abs(p.score - score) < 1e-9]
         if ties:
             print(f"({len(ties)} other path(s) tie with this score)")
-        visualize_graph(G, highlight_path=worst, score=score,
+        visualize_graph(G, highlight_path=worst.attack_path, score=score,
                         title=f"{schema_name} (vulnerable)", save_to=save_path)
     print(f"Saved clean graph visualization to '{save_path}'")

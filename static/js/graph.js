@@ -5,12 +5,12 @@
 // overlapping. Layout is presentation only: a layered left-to-right placement
 // (cycles are handled by reversing back-edges for layering, never by hiding them).
 
-import { icon, esc, pretty } from "./ui.js";
+import { icon, esc, pretty, toast } from "./ui.js";
 
 const NS = "http://www.w3.org/2000/svg";
-const COL_W = 370;
-const ROW_H = 86;
-const NODE_H = 46;
+const COL_W = 390;
+const ROW_H = 96;
+const NODE_H = 52;
 
 let measureCtx;
 function textWidth(text, font) {
@@ -151,6 +151,7 @@ export class GraphView {
           <button data-act="out" title="Zoom out" aria-label="Zoom out">${icon("zoomOut")}</button>
           <button data-act="in" title="Zoom in" aria-label="Zoom in">${icon("zoomIn")}</button>
           <button data-act="fit" title="Fit to view (double-click canvas)" aria-label="Fit to view">${icon("fit")}</button>
+          <button data-act="fullscreen" title="Show graph full screen" aria-label="Show graph full screen" aria-pressed="false">Full screen</button>
         </div>
         <div class="group"><button data-act="labels" class="${this.opts.labels ? "on" : ""}" title="Show tool names on edges" aria-pressed="${this.opts.labels}">${icon("tag")}&nbsp;Tools</button></div>`;
       bar.addEventListener("click", e => {
@@ -158,14 +159,39 @@ export class GraphView {
         if (act === "in") this.zoomBy(1.25);
         if (act === "out") this.zoomBy(0.8);
         if (act === "fit") this.fit();
+        if (act === "fullscreen") {
+          const exiting = document.fullscreenElement === this.host;
+          if (exiting && typeof document.exitFullscreen !== "function") {
+            toast("Full screen is not supported by this browser.", "error");
+            return;
+          }
+          if (!exiting && typeof this.host.requestFullscreen !== "function") {
+            toast("Full screen is not supported by this browser.", "error");
+            return;
+          }
+          const toggle = exiting ? document.exitFullscreen() : this.host.requestFullscreen();
+          toggle?.catch(error => toast(`Could not change graph full screen: ${error.message}`, "error"));
+        }
         if (act === "labels") {
           this.opts.labels = !this.opts.labels;
           e.target.closest("button").classList.toggle("on", this.opts.labels);
           this.render();
         }
       });
+      this.fullscreenButton = bar.querySelector('[data-act="fullscreen"]');
       this.host.appendChild(bar);
     }
+    this._fullscreenChange = () => {
+      const active = document.fullscreenElement === this.host;
+      const wasActive = this.host.classList.contains("is-fullscreen");
+      if (!active && !wasActive) return;
+      this.host.classList.toggle("is-fullscreen", active);
+      this.fullscreenButton?.setAttribute("aria-pressed", String(active));
+      this.fullscreenButton.textContent = active ? "Exit full screen" : "Full screen";
+      this.fullscreenButton.title = active ? "Exit graph full screen" : "Show graph full screen";
+      requestAnimationFrame(() => this.fit());
+    };
+    if (this.fullscreenButton) document.addEventListener("fullscreenchange", this._fullscreenChange);
     this.svg = s("svg", { role: "img", "aria-label": "Security graph" });
     this.host.appendChild(this.svg);
     const defs = s("defs", {}, this.svg);
@@ -182,7 +208,7 @@ export class GraphView {
       const lg = document.createElement("div");
       lg.className = "graph-legend";
       lg.innerHTML = `<span><i class="lg-agent"></i>Agent</span><span><i class="lg-res"></i>Resource</span>
-        <span><i class="lg-line"></i>Write</span><span><i class="lg-line read"></i>Read</span>
+        <span><i class="lg-line"></i>Write</span><span><i class="lg-line read"></i>Read</span><span><i class="lg-line essential"></i>Essential</span>
         <span><span class="dot untrusted"></span>Untrusted</span><span><span class="dot unknown"></span>Unknown</span><span><span class="dot verified"></span>Verified</span>
         <span style="color:var(--green)">${icon("shieldCheck", "ico")}</span><span style="margin-left:-10px">Approval</span>`;
       lg.querySelector(".ico").style.cssText = "width:13px;height:13px";
@@ -207,7 +233,7 @@ export class GraphView {
       const sub = n.type === "agent"
         ? `Agent${n.tool_count ? ` · ${n.tool_count} tools` : ""}`
         : `${n.sensitivity != null ? `Sensitivity ${n.sensitivity}` : "Resource"}${n.data_trust ? ` · ${n.data_trust}` : ""}`;
-      const w = Math.max(textWidth(label, "500 12.5px system-ui"), textWidth(sub, "11px system-ui")) + 50;
+      const w = Math.max(textWidth(label, "500 14px system-ui"), textWidth(sub, "12px system-ui")) + 54;
       this.nodes.set(n.id, { ...n, label, sub, px: p.x, py: p.y, layer: p.layer ?? 0, w: Math.ceil(w), h: NODE_H });
     }
     this.edges = graph.edges.map(e => ({ ...e }));
@@ -277,27 +303,37 @@ export class GraphView {
       const onPath = path?.edges.has(e.id);
       const mark = this.marks.edges[e.id];
       const dim = path ? !onPath : focus ? !focus.edges.has(e.id) : false;
-      const cls = ["g-edge", e.access === "write" ? "write" : "read", onPath && "on-path", mark && `mark-${mark}`,
+      const cls = ["g-edge", e.access === "write" ? "write" : "read", e.protected && "protected", onPath && "on-path", mark && `mark-${mark}`,
         sel?.type === "edge" && sel.id === e.id && "selected", dim && "dim"].filter(Boolean).join(" ");
       const g = s("g", { class: cls, "data-edge": e.id }, this.edgeLayer);
       const kind = onPath ? "path" : mark === "removed" ? "path" : mark ? "changed" : e.access === "write" ? "write" : "read";
       s("path", { class: "line", d: geo.d, "marker-end": `url(#${this.markerIds[kind]})` }, g);
       s("path", { class: "hit", d: geo.d }, g);
       const title = s("title", {}, g);
-      title.textContent = `${e.tool} (${e.access})\n${e.source} → ${e.target}${e.requires_human_approval ? "\nRequires human approval" : ""}`;
+      title.textContent = `${e.tool} (${e.access})\n${e.source} → ${e.target}${e.requires_human_approval ? "\nRequires human approval" : ""}${e.protected ? "\nEssential: cannot be removed" : ""}`;
 
       if (this.opts.labels || onPath) {
         const lg = s("g", { class: `label ${cls}`, transform: `translate(${geo.mx.toFixed(1)},${geo.my.toFixed(1)})` }, labelLayer);
         const text = e.tool || e.key;
-        const tw = textWidth(text, "10.5px ui-monospace, monospace") + 12;
+        const tw = textWidth(text, "12px ui-monospace, monospace") + 12;
         const shield = e.requires_human_approval || mark === "approved";
-        const w = tw + (shield ? 14 : 0);
+        const essential = !!e.protected;
+        const markerCount = Number(shield) + Number(essential);
+        const markerWidth = markerCount * 14;
+        const w = tw + markerWidth;
         s("rect", { x: -w / 2, y: -9, width: w, height: 18, rx: 9 }, lg);
-        if (shield) {
-          s("circle", { cx: -w / 2 + 10, cy: 0, r: 5, class: "shield" }, lg);
-          s("path", { d: `M${-w / 2 + 7.6},0 l1.7,1.7 l3,-3.2`, stroke: "#fff", "stroke-width": 1.4, fill: "none" }, lg);
+        let markerOffset = 0;
+        if (essential) {
+          const x = -w / 2 + 10;
+          s("path", { class: "essential-marker", d: `M${x},-5 L${x + 5},0 L${x},5 L${x - 5},0 Z` }, lg);
+          markerOffset += 14;
         }
-        const t = s("text", { x: shield ? 7 : 0, y: 3.6, "text-anchor": "middle" }, lg);
+        if (shield) {
+          const x = -w / 2 + markerOffset + 10;
+          s("circle", { cx: x, cy: 0, r: 5, class: "shield" }, lg);
+          s("path", { d: `M${x - 2.4},0 l1.7,1.7 l3,-3.2`, stroke: "#fff", "stroke-width": 1.4, fill: "none" }, lg);
+        }
+        const t = s("text", { x: markerWidth / 2, y: 3.6, "text-anchor": "middle" }, lg);
         t.textContent = text;
         lg.style.pointerEvents = "none";
       }
@@ -422,7 +458,10 @@ export class GraphView {
     });
   }
 
-  destroy() { this._ro?.disconnect(); }
+  destroy() {
+    this._ro?.disconnect();
+    document.removeEventListener("fullscreenchange", this._fullscreenChange);
+  }
 }
 
 /** Inspector markup for a selection (shared by the graph and what-if pages). */
@@ -440,12 +479,13 @@ export function inspectorHTML(sel, { meter, trustBadge, html, raw }) {
         <dt>Access</dt><dd><span class="badge ${e.access === "write" ? "blue" : ""}">${e.access}</span></dd>
         <dt>Irreversibility</dt><dd>${raw(meter(e.irreversibility).__raw)} <span class="faint tiny">${e.irreversibility ?? "—"}/5</span></dd>
         <dt>Human approval</dt><dd>${e.requires_human_approval ? raw('<span class="badge green">Required</span>') : raw('<span class="badge">Not required</span>')}</dd>
+        <dt>Essential</dt><dd>${e.protected ? raw('<span class="badge amber">Cannot be removed</span>') : raw('<span class="badge">No</span>')}</dd>
         <dt>Edge key</dt><dd class="mono tiny">${e.key}</dd>
       </dl>
       ${e.parallel_count > 1 ? html`<div class="callout info" style="margin-top:16px">${raw(icon("info"))}<div>One of <strong>${e.parallel_count}</strong> parallel edges between these two nodes. Each tool keeps its own edge.</div></div>` : ""}`;
   }
   const n = sel.node;
-  const pill = (e, other) => html`<div class="edge-pill" data-edge="${e.id}"><span class="badge ${e.access === "write" ? "blue" : ""}">${e.access}</span><span class="mono" title="${e.tool}">${e.tool} <span class="faint">${other === "to" ? "→ " + e.target : "← " + e.source}</span></span></div>`;
+  const pill = (e, other) => html`<div class="edge-pill" data-edge="${e.id}"><span class="badge ${e.protected ? "amber" : e.access === "write" ? "blue" : ""}">${e.protected ? "essential" : e.access}</span><span class="mono" title="${e.tool}">${e.tool} <span class="faint">${other === "to" ? "→ " + e.target : "← " + e.source}</span></span></div>`;
   return html`
     <div class="eyebrow">${n.type === "agent" ? "Agent" : "Resource"}</div>
     <h2>${pretty(n.id)}</h2>

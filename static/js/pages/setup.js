@@ -308,6 +308,7 @@ function normaliseLoaded(form, catalogIndex) {
       return {
         name: t.name, server_id: t.server_id || null, reaches: t.reaches || "",
         requires_human_approval: !!t.requires_human_approval,
+        protected: !!t.protected,
         scopes: Array.isArray(t.scopes) ? t.scopes.join(", ") : t.scopes || "",
         description: fromCatalog?.description ?? t.description ?? "",
         inputSchema: fromCatalog?.inputSchema ?? t.inputSchema ?? null,
@@ -330,7 +331,12 @@ export function payloadFromDraft(draft) {
       name: a.name.trim(),
       description: a.description.trim(),
       tools: a.tools.map(t => {
-        const tool = { name: t.name, reaches: t.reaches, requires_human_approval: !!t.requires_human_approval };
+        const tool = {
+          name: t.name,
+          reaches: t.reaches,
+          requires_human_approval: !!t.requires_human_approval,
+          protected: !!t.protected,
+        };
         if (t.custom) {
           tool.description = t.description;
           if (t.inputSchema) tool.inputSchema = t.inputSchema;
@@ -430,10 +436,12 @@ export async function scenarioPage(view, ctx) {
             <b title="${t.name}">${t.name}</b>
             ${t.custom ? raw('<span class="badge outline">custom</span>') : html`<span class="badge">${t.server_id}</span>`}
             ${hints.destructiveHint ? raw('<span class="badge red">destructive</span>') : hints.readOnlyHint ? raw('<span class="badge">read-only</span>') : ""}
+            ${t.protected ? raw('<span class="badge amber">essential</span>') : ""}
           </div>
           <select class="select ${!t.reaches || missingReach ? "invalid" : ""}" data-f="reaches" aria-label="Resource this tool reaches">${resourceOptions(t.reaches)}</select>
           <input class="input" data-f="scopes" value="${t.scopes}" placeholder="Scopes, comma separated" aria-label="Scopes">
           <label class="switch" title="A person must approve each call"><input type="checkbox" data-f="requires_human_approval" ${raw(t.requires_human_approval ? "checked" : "")}><i></i>Approval</label>
+          <label class="switch" title="This permission must be preserved; What-if will not remove it"><input type="checkbox" data-f="protected" ${raw(t.protected ? "checked" : "")}><i></i>Essential (keep)</label>
           <button class="btn icon danger" data-remove-tool="${key}" aria-label="Remove tool">${raw(icon("x"))}</button>
         </div>
         ${open.has(key) ? html`
@@ -476,7 +484,7 @@ export async function scenarioPage(view, ctx) {
 
       <section class="card">
         <div class="card-head"><h2><span class="num">3</span>Agents</h2><span class="tiny faint">${sc.agents.length} agent${sc.agents.length === 1 ? "" : "s"}</span></div>
-        <div class="callout info" style="margin:-4px 0 18px">${raw(icon("info"))}<div>You only enter what the analyzer can't know: <strong>where</strong> each tool reaches, its scopes, and whether a human approves it. Access direction, sensitivity, trust and irreversibility are inferred by <code>agent.py</code>.</div></div>
+        <div class="callout info" style="margin:-4px 0 18px">${raw(icon("info"))}<div>You only enter what the analyzer can't know: <strong>where</strong> each tool reaches, its scopes, whether a human approves it, and whether the permission is essential. Essential permissions are preserved by What-if changes. Access direction, sensitivity, trust and irreversibility are inferred by <code>agent.py</code>.</div></div>
         ${sc.agents.map((a, ai) => html`
           <div class="agent-card" data-agent="${ai}">
             <div class="agent-head">
@@ -539,7 +547,7 @@ export async function scenarioPage(view, ctx) {
       const resources = draft.scenario.resources.filter(r => r.id.trim());
       draft.scenario.agents[ai].tools.push({
         name: it.tool.name, server_id: it.server_id, reaches: resources.length === 1 ? resources[0].id : "",
-        requires_human_approval: false, scopes: "",
+        requires_human_approval: false, protected: false, scopes: "",
         description: it.tool.description || "", inputSchema: it.tool.inputSchema, type_hints: it.tool.type_hints || {}, custom: false,
       });
       open.add(`${ai}:${draft.scenario.agents[ai].tools.length - 1}`);
@@ -555,7 +563,7 @@ export async function scenarioPage(view, ctx) {
     list.addEventListener("click", e => { const it = e.target.closest(".picker-item"); if (it) choose(+it.dataset.i); });
     $("[data-custom]", picker).addEventListener("click", () => {
       const name = input.value.trim() || "custom.tool";
-      draft.scenario.agents[ai].tools.push({ name, server_id: null, reaches: "", requires_human_approval: false, scopes: "", description: "", inputSchema: { type: "object" }, type_hints: {}, custom: true });
+      draft.scenario.agents[ai].tools.push({ name, server_id: null, reaches: "", requires_human_approval: false, protected: false, scopes: "", description: "", inputSchema: { type: "object" }, type_hints: {}, custom: true });
       open.add(`${ai}:${draft.scenario.agents[ai].tools.length - 1}`);
       save(); closePicker(); render();
     });
@@ -583,7 +591,7 @@ export async function scenarioPage(view, ctx) {
   });
   view.addEventListener("change", e => {
     const t = e.target;
-    if (t.dataset.f === "reaches" || t.dataset.f === "requires_human_approval") {
+    if (t.dataset.f === "reaches" || t.dataset.f === "requires_human_approval" || t.dataset.f === "protected") {
       const [ai, ti] = t.closest("[data-tool]").dataset.tool.split(":").map(Number);
       draft.scenario.agents[ai].tools[ti][t.dataset.f] = t.type === "checkbox" ? t.checked : t.value;
       t.classList.remove("invalid");
@@ -661,7 +669,7 @@ export async function reviewPage(view, ctx) {
           <div class="outline-agent">
             <div style="display:flex;gap:10px;align-items:center"><div class="avatar">${raw(icon("agent"))}</div><div><b class="mono" style="font-size:14px">${a.name || "unnamed agent"}</b><div class="tiny muted">${a.description}</div></div></div>
             ${a.tools.map(t => html`<div class="outline-tool"><span class="mono">${t.name}</span><span class="arrow">→</span><span class="mono muted">${t.reaches || "?"}</span>
-              <span>${t.requires_human_approval ? raw('<span class="badge green">approval</span>') : ""} ${t.server_id ? html`<span class="badge">${t.server_id}</span>` : raw('<span class="badge outline">custom</span>')}</span></div>`)}
+              <span>${t.requires_human_approval ? raw('<span class="badge green">approval</span>') : ""} ${t.protected ? raw('<span class="badge amber">essential</span>') : ""} ${t.server_id ? html`<span class="badge">${t.server_id}</span>` : raw('<span class="badge outline">custom</span>')}</span></div>`)}
             ${!a.tools.length ? raw('<div class="outline-tool faint">No tools</div>') : ""}
           </div>`)}
         <details class="disclose" style="margin-top:12px"><summary>${raw(icon("chevron"))}Show the form.json that will be saved</summary><pre class="code" style="margin-top:8px;max-height:360px">${JSON.stringify(payload, null, 2)}</pre></details>

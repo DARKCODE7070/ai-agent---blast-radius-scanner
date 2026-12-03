@@ -178,6 +178,7 @@ def build_intermediate(
                 "inputSchema": input_schema,
                 "reaches": selection.reaches,
                 "requires_human_approval": selection.requires_human_approval,
+                "protected": selection.protected,
             }
             if selection.scopes is not None:
                 tool_data["scopes"] = selection.scopes

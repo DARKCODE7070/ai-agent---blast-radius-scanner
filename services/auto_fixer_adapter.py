@@ -1,17 +1,11 @@
-"""Auto-fixer adapter.
+"""Adapts the engine's fix plan to the shape expected by the UI.
 
-The fix-search algorithm belongs to the attack-path team and is not in the
-repository yet. This adapter defines the contract the UI renders, and looks for
-a real implementation in this order:
+The engine in ``attack_path.py`` owns candidate selection, scoring, and graph
+changes. This module converts its result to UI fields. A provider registered
+with ``set_provider`` or exposed by an optional ``auto_fixer.py`` takes
+precedence over the built-in engine planner.
 
-1. a provider registered with `set_provider(fn)` (used by tests and integrations)
-2. a module `auto_fixer.py` in the project root exposing
-   `auto_fix(graph, budget, costs) -> dict`
-3. only if the caller explicitly asks for it: the clearly labelled demo plan in
-   `demo_data/auto_fixer_demo.json`. Its *fix sequence* is hand-written sample data
-   for UI development. It is never presented as an optimisation result.
-
-Expected return value of `auto_fix` (all keys are passed to the UI unchanged):
+External providers return:
 
     {
       "steps": [            # the chosen fixes, in the order they are applied
@@ -27,19 +21,21 @@ Expected return value of `auto_fix` (all keys are passed to the UI unchanged):
       "worst_after": 9.1
     }
 
-Whatever the provider returns, the before/after graphs shown in the UI are
-rebuilt here with the real `attack_path_modifier` and scorer.
+Before/after graphs shown in the UI are rebuilt with the engine's change and
+scoring functions.
 """
 
 from __future__ import annotations
 
+import copy
 import importlib
 from pathlib import Path
 from typing import Any, Callable
 
 import networkx as nx
 
-from services import files, what_if_adapter
+from attack_path import plan as engine_plan
+from services import files, graph_adapter, what_if_adapter
 
 # Backend-defined costs, shown in the UI and passed to the algorithm.
 COSTS: dict[str, int] = {
@@ -66,15 +62,69 @@ def set_provider(fn: Provider | None) -> None:
     _provider = fn
 
 
+def _engine_change_to_ui(item: dict[str, Any], graph: nx.MultiDiGraph) -> dict[str, Any]:
+    change = item["change"]
+    kind = change["kind"]
+
+    if kind == "modify approval":
+        edge = change["edge"]
+        category = "approve_read" if graph.edges[edge].get("access") == "read" else "approve_write"
+        action = {"type": "approve_edge", "edge": list(edge), "resource": None}
+    elif kind == "delete edge":
+        action = {"type": "remove_edge", "edge": list(change["edge"]), "resource": None}
+        category = "remove_edge"
+    elif kind == "modify verification":
+        action = {"type": "verify_resource", "edge": None, "resource": change["res_id"]}
+        category = "verify_resource"
+    else:
+        raise ValueError(f"Unsupported engine change kind: {kind!r}.")
+
+    action.update({
+        "category": category,
+        "cost": item["cost"],
+        "reason": item["label"],
+    })
+    if "worst_score_after" in item:
+        action["worst_after"] = item["worst_score_after"]
+    return action
+
+
+def _engine_provider(
+    graph: nx.MultiDiGraph,
+    budget: int,
+    costs: dict[str, int],
+) -> dict[str, Any]:
+    engine_costs = {
+        "approval_read": costs["approve_read"],
+        "approval_write": costs["approve_write"],
+        "verification": costs["verify_resource"],
+        "edge_removal": costs["remove_edge"],
+    }
+    plan_result = engine_plan(graph, budget=budget, costs=engine_costs)
+    return {
+        "steps": [
+            _engine_change_to_ui(item, graph)
+            for item in plan_result["completed_changes"]
+        ],
+        "alternatives": [
+            _engine_change_to_ui(item, graph)
+            for item in plan_result["alternatives"]
+        ],
+        "total_cost": plan_result["total_cost"],
+        "worst_before": plan_result["initial_analysis"]["worst_score"],
+        "worst_after": plan_result["final_analysis"]["worst_score"],
+    }
+
+
 def real_provider() -> Provider | None:
     if _provider is not None:
         return _provider
     try:
         module = importlib.import_module("auto_fixer")
     except ModuleNotFoundError:
-        return None
+        return _engine_provider
     fn = getattr(module, "auto_fix", None)
-    return fn if callable(fn) else None
+    return fn if callable(fn) else _engine_provider
 
 
 def status() -> dict[str, Any]:
@@ -105,12 +155,12 @@ def _demo_plan(data: dict[str, Any], budget: int) -> dict[str, Any] | None:
 
 
 def run(data: dict[str, Any], budget: int, demo: bool = False) -> dict[str, Any]:
-    original = what_if_adapter.graph_adapter.build(data)
+    original = graph_adapter.build(data)
     provider = real_provider()
 
     if provider is not None:
-        result = provider(what_if_adapter.copy.deepcopy(original), budget, dict(COSTS))
-        source = "teammate"
+        result = provider(copy.deepcopy(original), budget, dict(COSTS))
+        source = "engine" if provider is _engine_provider else "teammate"
     elif demo:
         result = _demo_plan(data, budget)
         source = "demo"

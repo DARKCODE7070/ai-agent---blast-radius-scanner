@@ -1,17 +1,15 @@
-"""What-if adapter: maps UI actions onto attack_path.attack_path_modifier.
+"""What-if adapter: maps UI actions onto attack_path.apply_changes.
 
-The modifier works on its own copy of the graph; we also pass it a deep copy, so
-the original graph (and the file it came from) can never change.
+The engine applies changes to a copy, so the original graph and source file stay unchanged.
 """
 
 from __future__ import annotations
 
-import copy
 from typing import Any
 
 import networkx as nx
 
-from attack_path import attack_path_modifier
+from attack_path import apply_changes
 from services import attack_path_adapter, graph_adapter
 
 ACTIONS = {
@@ -33,31 +31,47 @@ def _edge(value: Any) -> tuple[str, str, str]:
     return tuple(value)  # type: ignore[return-value]
 
 
-def to_modifications(actions: list[dict[str, Any]]) -> list[tuple]:
+def to_modifications(actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     mods = []
     for action in actions:
         kind = action.get("type")
         if kind == "approve_edge":
-            mods.append(("modify approval", _edge(action.get("edge")), True))
+            mods.append({
+                "kind": "modify approval",
+                "edge": _edge(action.get("edge")),
+                "value": True,
+            })
         elif kind == "remove_edge":
-            mods.append(("remove edge", _edge(action.get("edge"))))
+            mods.append({
+                "kind": "delete edge",
+                "edge": _edge(action.get("edge")),
+            })
         elif kind == "verify_resource":
             resource = action.get("resource")
             if not isinstance(resource, str):
                 raise WhatIfError("verify_resource needs a resource id.")
-            mods.append(("modify verification", resource, "verified"))
+            mods.append({
+                "kind": "modify verification",
+                "res_id": resource,
+                "value": "verified",
+            })
         else:
             raise WhatIfError(f"Unknown action '{kind}'.")
     return mods
 
 
 def apply(graph: nx.MultiDiGraph, actions: list[dict[str, Any]]) -> nx.MultiDiGraph:
-    if not actions:
-        return copy.deepcopy(graph)
-    result = attack_path_modifier(copy.deepcopy(graph), to_modifications(actions))
-    if result == -1 or not isinstance(result, nx.MultiDiGraph):
-        raise WhatIfError("The modifier rejected one of the changes (unknown edge or resource?).")
-    return result
+    for action in actions:
+        if action.get("type") != "remove_edge":
+            continue
+        edge = _edge(action.get("edge"))
+        if graph.has_edge(*edge) and graph.edges[edge].get("protected"):
+            raise WhatIfError("Protected Edge cannot be removed")
+    modifications = to_modifications(actions)
+    try:
+        return apply_changes(graph, modifications)
+    except (TypeError, ValueError) as error:
+        raise WhatIfError(str(error)) from error
 
 
 def analyse(graph: nx.MultiDiGraph, data: dict[str, Any]) -> dict[str, Any]:

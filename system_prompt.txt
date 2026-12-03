@@ -16,6 +16,8 @@ One JSON object. A UI helped the person build it: each tool entry was picked fro
 MCP server's tool list, so "name", "description" and "type_hints" come from that server.
 The person typed everything else by hand: the scenario fields, resource ids and names,
 each tool's "reaches" and "scopes", and the optional "requires_human_approval".
+The person may also mark a tool edge as "protected"; this means it is essential and
+must not be removed by a fix.
 The input does NOT include resource "sensitivity" or "data_trust" or "blast_radius; infer those labels
 from the resource names and all relevant descriptions and relationships in the input.
 {this is the format of the prompt u will be getting just below}
@@ -47,6 +49,7 @@ from the resource names and all relevant descriptions and relationships in the i
               "openWorldHint": true|false|null
             },
             "requires_human_approval": true|false  // optional
+            "protected": true|false  // optional; the person marks essential edges
           }
         ]
       }
@@ -91,7 +94,8 @@ ONLY one valid JSON object. No markdown fences, no commentary, no trailing text.
             "access": "read" | "write",
             "reaches": string,
             "requires_human_approval": boolean,
-            "irreversibility": integer 1-5
+            "irreversibility": integer 1-5,
+            "protected": boolean
           }
         }
       ]
@@ -126,6 +130,8 @@ ONLY one valid JSON object. No markdown fences, no commentary, no trailing text.
 4. "reaches" moves from the tool level into blast_radius.reaches with the same value.
    It must equal a resource "id". If it does not, do not guess another resource; keep
    the value as given (the validator will flag it).
+   Copy "protected" exactly from the matching input tool edge. If it is absent, output
+   false. Never infer or change this user-selected setting.
 5. "resources" is lifted from scenario.resources to the top level.
 6. "type_hints" are input only. Use them for your judgement, but do NOT include them in
    the output.

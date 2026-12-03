@@ -46,7 +46,8 @@ def build_agent_graph(data: dict) -> nx.MultiDiGraph:
                 sensitivity=blast_radius.get("sensitivity"),
                 irreversibility=blast_radius.get("irreversibility"),
                 requires_human_approval=blast_radius.get("requires_human_approval"),
-                data_trust=data_trust
+                data_trust=data_trust,
+                protected=bool(blast_radius.get("protected", False))
             )
             
     return G

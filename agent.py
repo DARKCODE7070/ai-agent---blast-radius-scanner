@@ -14,6 +14,32 @@ from schemas import IntermediateInput, Output
 PROJECT_DIR = Path(__file__).resolve().parent
 
 
+def _preserve_protected_edges(user_input: dict[str, Any], result: Output) -> None:
+    input_agents = user_input["scenario"]["agents"]
+    if len(input_agents) != len(result.agents):
+        raise ValueError("The analyzer changed the agent list; cannot preserve essential edges.")
+
+    for input_agent, output_agent in zip(input_agents, result.agents, strict=True):
+        if input_agent["name"] != output_agent.name:
+            raise ValueError("The analyzer changed an agent name; cannot preserve essential edges.")
+        input_tools = input_agent["tools"]
+        if len(input_tools) != len(output_agent.tools):
+            raise ValueError(
+                f"The analyzer changed the tools for {output_agent.name}; "
+                "cannot preserve essential edges."
+            )
+        for input_tool, output_tool in zip(input_tools, output_agent.tools, strict=True):
+            if (
+                input_tool["name"] != output_tool.name
+                or input_tool["reaches"] != output_tool.blast_radius.reaches
+            ):
+                raise ValueError(
+                    f"The analyzer changed a tool edge for {output_agent.name}; "
+                    "cannot preserve essential edges."
+                )
+            output_tool.blast_radius.protected = bool(input_tool.get("protected", False))
+
+
 def load_user_input(path: str | Path) -> dict[str, Any]:
     input_path = Path(path).expanduser()
     with input_path.open(encoding="utf-8") as file:
@@ -54,6 +80,7 @@ async def analyze(
     )
     if not isinstance(result, Output):
         raise TypeError(f"Expected an Output model, received {type(result).__name__}.")
+    _preserve_protected_edges(user_input, result)
 
     output_file = Path(output_path).expanduser()
     output_file.write_text(

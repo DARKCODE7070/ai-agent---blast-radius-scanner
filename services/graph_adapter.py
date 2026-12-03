@@ -11,6 +11,7 @@ from typing import Any
 
 import networkx as nx
 
+from attack_path import PROTECTED_EDGES
 from graph_builder import build_agent_graph
 from schemas import Output
 from services import files
@@ -71,7 +72,11 @@ def _schema_ok(raw: Any) -> bool:
 
 
 def build(data: dict[str, Any]) -> nx.MultiDiGraph:
-    return build_agent_graph(data)
+    graph = build_agent_graph(data)
+    for edge in graph.edges(keys=True):
+        if edge in PROTECTED_EDGES:
+            graph.edges[edge]["protected"] = True
+    return graph
 
 
 def serialize(graph: nx.MultiDiGraph, data: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -108,6 +113,7 @@ def serialize(graph: nx.MultiDiGraph, data: dict[str, Any] | None = None) -> dic
                 "access": attrs.get("access"),
                 "irreversibility": attrs.get("irreversibility"),
                 "requires_human_approval": bool(attrs.get("requires_human_approval")),
+                "protected": bool(attrs.get("protected")),
                 "parallel_index": index,
                 "parallel_count": len(keys),
             })

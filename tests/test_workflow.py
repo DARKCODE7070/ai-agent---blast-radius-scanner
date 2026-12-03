@@ -105,6 +105,7 @@ class WorkflowTests(unittest.TestCase):
                         "name": "calendar.list_events",
                         "reaches": "calendar_data",
                         "scopes": ["calendar:read"],
+                        "protected": True,
                     }],
                 }],
             }
@@ -117,6 +118,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(tool["inputSchema"]["properties"]["limit"]["type"], "integer")
         self.assertEqual(tool["type_hints"], {"readOnlyHint": True})
         self.assertEqual(tool["scopes"], ["calendar:read"])
+        self.assertTrue(tool["protected"])
         self.assertNotIn("server_id", tool)
 
     def test_duplicate_tool_names_require_server_id(self):

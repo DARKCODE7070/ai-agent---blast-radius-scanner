@@ -8,8 +8,8 @@
          "resource": null,
          "reason": "Sample step: gate refunds behind a human."},
         {"type": "verify_resource", "category": "verify_resource",
-         "edge": null, "resource": "ops_alerts",
-         "reason": "Sample step: only accept signed alerts in the shared channel."},
+         "edge": null, "resource": "support_tickets",
+         "reason": "Sample step: verify support tickets before they feed the agent."},
         {"type": "approve_edge", "category": "approve_write",
          "edge": ["support_agent", "ticket_replies", "support.handle_ticket"],
          "resource": null,
@@ -27,7 +27,7 @@
          "reason": "Sample alternative: verify inbound customer messages."}
       ]
     },
-    "04_nimbuscart_fixed": {
+    "nimbuscart": {
       "steps": [
         {"type": "verify_resource", "category": "verify_resource",
          "edge": null, "resource": "social_mentions",

@@ -176,7 +176,8 @@ class TestSubmission(AppTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(json.loads((self.tmp / "form.json").read_text(encoding="utf-8")), self.form())
         self.assertTrue((self.tmp / "output_from_llm.json").exists())
-        self.assertEqual(response.json()["scenario"]["id"], "04_nimbuscart_fixed")
+        expected_id = json.loads((self.tmp / "output_from_llm.json").read_text(encoding="utf-8"))["scenario"]["id"]
+        self.assertEqual(response.json()["scenario"]["id"], expected_id)
 
     def test_invalid_form_is_rejected_before_anything_is_written(self):
         (self.tmp / "form.json").unlink()
@@ -207,7 +208,7 @@ class TestSubmission(AppTestCase):
         self.assertEqual(files.ProjectPaths().output.name, "output_from_llm.json")
         self.assertEqual(set(Output.model_fields), {"scenario", "resources", "agents"})
         self.assertEqual(set(Resource.model_fields), {"id", "name", "sensitivity", "data_trust"})
-        self.assertEqual(set(BlastRadius.model_fields), {"access", "reaches", "requires_human_approval", "irreversibility"})
+        self.assertEqual(set(BlastRadius.model_fields), {"access", "reaches", "requires_human_approval", "irreversibility", "protected"})
         Output.model_validate(json.loads((ROOT / "output_from_llm.json").read_text(encoding="utf-8")))
         # Reading every analysis view leaves the file byte-for-byte identical.
         before = (self.tmp / "output_from_llm.json").read_bytes()
@@ -219,6 +220,48 @@ class TestSubmission(AppTestCase):
 
 # 6 / 7 -------------------------------------------------------------- graph + paths
 class TestGraphAndPaths(AppTestCase):
+    def test_graph_adapter_carries_user_selected_protected_edges(self):
+        data = json.loads((self.tmp / "sample.json").read_text(encoding="utf-8"))
+        tool = next(
+            tool
+            for agent in data["agents"]
+            if agent["name"] == "order_agent"
+            for tool in agent["tools"]
+            if tool["name"] == "orders.cancel_and_refund"
+        )
+        tool["blast_radius"]["protected"] = True
+
+        graph = graph_adapter.build(data)
+        edge = ("order_agent", "orders_db", "orders.cancel_and_refund")
+        self.assertTrue(graph.edges[edge]["protected"])
+        serialized = graph_adapter.serialize(graph, data)
+        self.assertTrue(next(item for item in serialized["edges"] if item["id"] == "|".join(edge))["protected"])
+
+    def test_planner_and_engine_respect_protected_edges(self):
+        data = json.loads((self.tmp / "sample.json").read_text(encoding="utf-8"))
+        graph = graph_builder.build_agent_graph(data)
+        protected = ("order_agent", "orders_db", "orders.cancel_and_refund")
+        graph.edges[protected]["protected"] = True
+        removable = next(
+            edge for edge in graph.edges(keys=True)
+            if edge not in attack_path.PROTECTED_EDGES and not graph.edges[edge].get("protected", False)
+        )
+
+        removal_candidates = {
+            tuple(candidate["change"]["edge"])
+            for candidate in attack_path.candidates(graph)
+            if candidate["change"]["kind"] == "delete edge"
+        }
+        self.assertIn(removable, removal_candidates)
+        self.assertNotIn(protected, removal_candidates)
+
+        with self.assertRaisesRegex(ValueError, "Protected Edge"):
+            attack_path.apply_changes(graph, [{"kind": "delete edge", "edge": protected}])
+
+        graph.edges[removable].pop("protected")
+        modified = attack_path.apply_changes(graph, [{"kind": "delete edge", "edge": removable}])
+        self.assertFalse(modified.has_edge(*removable))
+
     def test_parallel_edges_are_preserved(self):
         data = json.loads((self.tmp / "sample.json").read_text(encoding="utf-8"))
         graph = graph_builder.build_agent_graph(data)
@@ -235,8 +278,10 @@ class TestGraphAndPaths(AppTestCase):
     def test_scores_and_order_are_faithful(self):
         for source, name in (("latest", "output_from_llm.json"), ("sample", "sample.json")):
             graph = graph_builder.build_agent_graph(json.loads((self.tmp / name).read_text(encoding="utf-8")))
-            expected = [(attack_path.attack_path_scorer(graph, p), tuple(map(tuple, p)))
-                        for group in attack_path.attack_path_finder(graph).values() for p in group["paths"]]
+            expected = [
+                (attack_path.score_path(graph, path), tuple(map(tuple, path.attack_path)))
+                for path in attack_path.find_paths(graph)
+            ]
             paths = self.client.get(f"/api/analysis/{source}").json()["paths"]
             shown = [(p["score"], tuple((s["source"], s["target"], s["key"]) for s in p["steps"])) for p in paths]
             self.assertEqual(sorted(shown), sorted(expected))                      # same paths, same scores
@@ -247,6 +292,24 @@ class TestGraphAndPaths(AppTestCase):
 
 # 8 ------------------------------------------------------------------ what-if
 class TestWhatIf(AppTestCase):
+    def test_protected_edges_cannot_be_removed(self):
+        data = json.loads((self.tmp / "sample.json").read_text(encoding="utf-8"))
+        tool = next(
+            tool
+            for agent in data["agents"]
+            if agent["name"] == "order_agent"
+            for tool in agent["tools"]
+            if tool["name"] == "orders.cancel_and_refund"
+        )
+        tool["blast_radius"]["protected"] = True
+        graph = graph_adapter.build(data)
+
+        with self.assertRaisesRegex(what_if_adapter.WhatIfError, "Protected Edge cannot be removed"):
+            what_if_adapter.apply(
+                graph,
+                [{"type": "remove_edge", "edge": ["order_agent", "orders_db", "orders.cancel_and_refund"]}],
+            )
+
     def test_what_if_never_mutates_the_original(self):
         data = json.loads((self.tmp / "sample.json").read_text(encoding="utf-8"))
         original = graph_builder.build_agent_graph(data)
@@ -299,16 +362,14 @@ class TestAutoFixer(AppTestCase):
         after_edges = {e["id"]: e for e in body["comparison"]["after"]["graph"]["edges"]}
         self.assertTrue(after_edges["order_agent|orders_db|orders.cancel_and_refund"]["requires_human_approval"])
 
-    def test_mock_and_real_implementations_are_swappable(self):
-        # Nothing installed and demo not requested: honest "unavailable", no numbers.
+    def test_engine_planner_is_default_and_custom_provider_overrides_it(self):
         body = self.client.post("/api/autofix/sample", json={"budget": 6}).json()
-        self.assertFalse(body["available"])
-        self.assertNotIn("result", body)
-        # Demo requested: clearly labelled demo data.
-        demo = self.client.post("/api/autofix/sample", json={"budget": 6, "demo": True}).json()
-        self.assertEqual((demo["provider"], demo["demo"]), ("demo", True))
-        self.assertLessEqual(demo["result"]["total_cost"], 6)
-        # A real implementation replaces the demo, even if demo is requested.
+        self.assertTrue(body["available"])
+        self.assertEqual((body["provider"], body["demo"]), ("engine", False))
+        self.assertLessEqual(body["result"]["total_cost"], 6)
+        self.assertTrue(all(item["cost"] <= 6 for item in body["result"]["alternatives"]))
+
+        # A registered provider takes precedence over the built-in engine.
         auto_fixer_adapter.set_provider(lambda g, b, c: copy.deepcopy(self.PLAN))
         real = self.client.post("/api/autofix/sample", json={"budget": 6, "demo": True}).json()
         self.assertEqual((real["provider"], real["demo"]), ("teammate", False))

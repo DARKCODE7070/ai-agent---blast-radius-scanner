@@ -1,9 +1,3 @@
-"""Attack-path adapter: calls attack_path.attack_path_finder and attack_path_scorer.
-
-Scores and order come straight from the team's scorer. The only thing done here
-is sorting by that score (highest first) and turning edge tuples into JSON.
-"""
-
 from __future__ import annotations
 
 from collections import Counter
@@ -11,23 +5,20 @@ from typing import Any
 
 import networkx as nx
 
-from attack_path import attack_path_finder, attack_path_scorer
+from attack_path import find_paths, score_path
 
 
 def ranked_paths(graph: nx.MultiDiGraph) -> dict[str, Any]:
-    groups = attack_path_finder(graph)
     found = []
     errors = 0
-    order = 0
-    for group_key, group in groups.items():
-        for path in group["paths"]:
-            try:
-                score = attack_path_scorer(graph, path)
-            except Exception:          # e.g. a resource without sensitivity
-                score = None
-                errors += 1
-            found.append((score, order, group_key, path))
-            order += 1
+    for order, path in enumerate(find_paths(graph)):
+        try:
+            score = score_path(graph, path)
+        except KeyError:
+            score = None
+            errors += 1
+        group_key = f"{path.source}->{path.target}"
+        found.append((score, order, group_key, path))
 
     # Highest score first; ties keep the finder's own order. Unscorable paths last.
     found.sort(key=lambda t: (t[0] is None, -(t[0] or 0), t[1]))
@@ -35,7 +26,7 @@ def ranked_paths(graph: nx.MultiDiGraph) -> dict[str, Any]:
     paths = []
     for rank, (score, _order, group_key, path) in enumerate(found, start=1):
         steps = []
-        for u, v, key in path:
+        for u, v, key in path.attack_path:
             attrs = graph.edges[u, v, key]
             steps.append({
                 "source": u,
@@ -47,20 +38,20 @@ def ranked_paths(graph: nx.MultiDiGraph) -> dict[str, Any]:
                 "requires_human_approval": bool(attrs.get("requires_human_approval")),
                 "irreversibility": attrs.get("irreversibility"),
             })
-        nodes = [path[0][0]] + [v for _u, v, _k in path]
+        nodes = [path.source] + [v for _u, v, _k in path.attack_path]
         paths.append({
             "id": f"p{rank}",
             "rank": rank,
             "score": score,
             "group": group_key,
-            "entry": path[0][0],
-            "target": path[-1][1],
+            "entry": path.source,
+            "target": path.target,
             "nodes": nodes,
             "agents": [n for n in nodes if graph.nodes[n].get("type") == "agent"],
             "steps": steps,
             "edges": [s["edge"] for s in steps],
-            "entry_trust": graph.nodes[path[0][0]].get("data_trust"),
-            "target_sensitivity": graph.nodes[path[-1][1]].get("sensitivity"),
+            "entry_trust": graph.nodes[path.source].get("data_trust"),
+            "target_sensitivity": graph.nodes[path.target].get("sensitivity"),
             "approvals": sum(1 for s in steps if s["requires_human_approval"]),
         })
     return {"paths": paths, "overview": overview(paths), "unscorable": errors}

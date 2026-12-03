@@ -1,9 +1,9 @@
 {
   "scenario": {
-    "id": "04_nimbuscart_fixed",
-    "title": "NimbusCart (fixed)",
-    "risk_tier": "fixed",
-    "description": "The same store after the fixes. Support only writes alert drafts, an approval service signs reviewed alerts into a separate verified channel, and binding supplier orders and live promotions both need human approval."
+    "id": "nimbuscart",
+    "title": "NimbusCart",
+    "risk_tier": "medium",
+    "description": "NimbusCart is an online store with support, inventory, and marketing agents. The support agent drafts alerts for human review; an approval service signs reviewed alerts into a verified channel, and binding supplier orders and live promotions require human approval."
   },
   "resources": [
     {

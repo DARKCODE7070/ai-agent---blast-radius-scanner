@@ -9,14 +9,15 @@ UNTRUST_FACTOR = 3.5
 APPROVAL_FACTOR = 0.3
 HOP_FACTOR = 0.95
 
-REMOVE_EDGE = 5
-RESOURCE_VERIFICATION = 3
-READ_APPROVAL = 2
-WRITE_APPROVAL = 1
-
 PROTECTED_EDGES = {
-    ("customer_messages", "support_agent", "support.read_customer_message"),
-    ("order_agent", "orders_db", "orders.update_order")
+
+}
+
+default_costs = {
+    "approval_read": 2,
+    "approval_write": 1,
+    "verification": 3,
+    "edge_removal": 5,
 }
 
 BUDGET = 10
@@ -158,7 +159,7 @@ def apply_change(graph, change):
             raise ValueError("Edge key length is not three")   
         if not graph.has_edge(*edge_tuple):
             raise ValueError("Edge does not exist in the graph")
-        if edge_tuple in PROTECTED_EDGES:
+        if edge_tuple in PROTECTED_EDGES or graph.edges[edge_tuple].get("protected", False):
             raise ValueError("Protected Edge cannot be removed")
         
         graph.remove_edge(*edge_tuple)
@@ -235,14 +236,14 @@ def what_if(graph, changes):
     }
 }
 
-def candidates(graph):
+def candidates(graph, costs = default_costs):
     approval_candidates = [{
         "change" : {
             "kind":"modify approval",
             "edge":edge,
             "value": True
         },
-        "cost" : READ_APPROVAL if graph.edges[edge]["access"] == "read" else WRITE_APPROVAL,
+        "cost" : costs["approval_read"] if graph.edges[edge]["access"] == "read" else costs["approval_write"],
         "label" : f"Require Approval for {edge} edge",
     } for edge in graph.edges(keys = True) if graph.edges[edge]["requires_human_approval"] == False]
 
@@ -251,9 +252,10 @@ def candidates(graph):
             "kind":"delete edge",
             "edge":edge,
         },
-        "cost" : REMOVE_EDGE,
+        "cost" : costs["edge_removal"],
         "label" : f"Delete {edge} edge",
-    } for edge in graph.edges(keys = True) if edge not in PROTECTED_EDGES]
+    } for edge in graph.edges(keys = True)
+      if edge not in PROTECTED_EDGES and not graph.edges[edge].get("protected", False)]
 
     verification_candidates = [{
         "change" : {
@@ -261,7 +263,7 @@ def candidates(graph):
             "res_id" : node,
             "value" : "verified"
         },
-        "cost" : RESOURCE_VERIFICATION,
+        "cost" : costs["verification"],
         "label" : f"Verify {node} resource",
     } for node,attr in graph.nodes(data = True) if (attr["type"] == "resource") and (not list(graph.in_edges(node))) and (attr["data_trust"] != "verified")] 
 
@@ -277,18 +279,19 @@ def gain(graph,change):
     modified_risk = analyse(modified_graph)["risk"]
     return baseline_risk - modified_risk
 
-def plan(graph):
+def plan(graph, budget = BUDGET, costs = default_costs):
 
-    remaining_budget = BUDGET
+    remaining_budget = budget
     remaining_steps = MAX_STEPS
     current_risk = analyse(graph)["risk"]
     modified_graph = nx.MultiDiGraph(graph)
+    alternative_evaluated_changes = None
     completed_changes = []
 
-    while(remaining_budget > 0 and current_risk > 75 and remaining_steps > 0):
+    while(remaining_budget > 0 and current_risk > TARGET_RISK_THRESHOLD and remaining_steps > 0):
 
         made_change = False
-        candidates_list = candidates(modified_graph)
+        candidates_list = candidates(modified_graph, costs)
         evaluated_changes = []
         for candidate in candidates_list:
             candidate_gain = gain(modified_graph,candidate["change"])
@@ -300,6 +303,9 @@ def plan(graph):
                 "gain" : candidate_gain,
                 "efficiency" : candidate_gain / candidate["cost"]
             })
+
+        if alternative_evaluated_changes is None:
+            alternative_evaluated_changes = evaluated_changes
 
         if not evaluated_changes:
             break
@@ -338,16 +344,29 @@ def plan(graph):
 
         if not made_change:
             break
-        
+
+    if alternative_evaluated_changes is None:
+        alternative_evaluated_changes = []
+
+    selected_changes = [change["change"] for change in completed_changes]
+    alternative_changes = [{
+        "change" : alternative["candidate"]["change"],
+        "label" : alternative["candidate"]["label"],
+        "cost" : alternative["candidate"]["cost"],
+        "gain" : alternative["gain"],
+        } 
+    for alternative in alternative_evaluated_changes if (alternative["candidate"]["change"] not in selected_changes) and alternative["candidate"]["cost"] <= budget]
+
     return {
         "completed_changes" : completed_changes,
+        "alternatives" : alternative_changes,
         "initial_analysis" : analyse(graph),
         "final_analysis" : analyse(modified_graph),
-        "total_cost" : BUDGET - remaining_budget,
+        "total_cost" : budget - remaining_budget,
         "remaining_budget" : remaining_budget,
         "modified_graph" : modified_graph,
     }
-        
+
         
 if __name__ == "__main__":
     
